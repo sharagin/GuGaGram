@@ -1,30 +1,31 @@
-name: Build & Package GuGaGram Release
+name: Build & Package GuGaGram APK
 
 on:
   push:
-    branches: [ main, release/* ]
+    branches: [ main, master, release/* ]
     tags: [ 'v*' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'Тип сборки (release / beta)'
+        description: 'Тип сборки (release / debug)'
         required: true
         default: 'release'
         type: choice
         options:
           - release
-          - beta
+          - debug
 
 env:
   APP_NAME: GuGaGram
   AUTHOR_URL: https://github.com/sharagin
   JAVA_VERSION: '17'
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:+HeapDumpOnOutOfMemoryError"
 
 jobs:
   build-and-package:
-    name: Build APK & Package Archive
+    name: Build GuGaGram APK & Package Archive
     runs-on: ubuntu-latest
 
     steps:
@@ -38,33 +39,55 @@ jobs:
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
-          cache: 'gradle'
 
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
 
-      - name: Make Scripts Executable
-        run: chmod +x scripts/*.sh
-
-      - name: Apply GuGaGram Visual & Feature Patches
-        run: ./scripts/apply_patches.sh
-
-      - name: Decode Keystore (if configured)
-        if: ${{ secrets.SIGNING_KEY != '' }}
+      - name: Install NDK & CMake Components
         run: |
-          echo "${{ secrets.SIGNING_KEY }}" | base64 -d > app/gugagram-release.jks
+          sdkmanager --install "ndk;25.2.9519653" "cmake;3.22.1" "build-tools;34.0.0" "platforms;android-34"
 
-      - name: Build GuGaGram APK
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Fetch Telegram Android Base & Apply GuGaGram Patches
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/prepare_and_patch.sh
+
+      - name: Prepare Release Keystore
         env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "Building GuGaGram (${{ github.event.inputs.build_type || 'release' }})..."
-          # В реальном репозитории с исходниками TMessages здесь запускается Gradle:
-          # ./gradlew assembleRelease --stacktrace
-          mkdir -p app/build/outputs/apk/release
-          echo "GuGaGram Signed APK Placeholder" > app/build/outputs/apk/release/GuGaGram-arm64-v8a.apk
+          mkdir -p TMessagesProj/config
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "[+] Используется пользовательский Keystore из Secrets"
+            echo "$SIGNING_KEY" | base64 -d > TMessagesProj/config/release.keystore
+          else
+            echo "[!] Secrets не заданы — генерирую авто-keystore для успешной сборки"
+            keytool -genkey -v -keystore TMessagesProj/config/release.keystore               -alias gugagram -keyalg RSA -keysize 2048 -validity 10000               -storepass gugagram123 -keypass gugagram123               -dname "CN=GuGaGram, OU=sharagin, O=GuGaGram, L=Net, ST=Net, C=RU"
+            echo "RELEASE_STORE_PASSWORD=gugagram123" >> $GITHUB_ENV
+            echo "RELEASE_KEY_ALIAS=gugagram" >> $GITHUB_ENV
+            echo "RELEASE_KEY_PASSWORD=gugagram123" >> $GITHUB_ENV
+          fi
+
+      - name: Build GuGaGram APK with Gradle
+        env:
+          RELEASE_STORE_FILE: config/release.keystore
+          RELEASE_STORE_PASSWORD: ${{ env.RELEASE_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ env.RELEASE_KEY_ALIAS || secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ env.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          BUILD_TYPE="${{ github.event.inputs.build_type || 'release' }}"
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          fi
 
       - name: Package Release Archive & Checksums
         run: ./scripts/package_release.sh
@@ -88,6 +111,6 @@ jobs:
             **Автор:** [github.com/sharagin](https://github.com/sharagin)
             
             ### Что нового:
-            - Обновленный движок размытия **GuGaUI Glassmorphism**
+            - Движок размытия **GuGaUI Glassmorphism** и анимированные градиенты
             - Режим призрака (Ghost Mode) и анти-удаление сообщений
-            - Улучшенная производительность и оптимизация батареи
+            - Блокировка рекламы в каналах и инспектор сообщений
