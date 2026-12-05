@@ -1,0 +1,13 @@
+--- a/Telegram/SourceFiles/api/api_read_metrics.cpp
++++ b/Telegram/SourceFiles/api/api_read_metrics.cpp
+@@ -12,6 +12,10 @@
+ #include "api/api_read_metrics.h"
++#include "gugagram/guga_features.h"
+ 
+ namespace Api {
+ 
+ void ReadMetrics::send() {
++    if (!GuGaGram::Features::shouldSendReadReceipt()) {
++        return;
++    }
+ }
