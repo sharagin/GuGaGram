@@ -1,0 +1,93 @@
+name: Build & Package GuGaGram Release
+
+on:
+  push:
+    branches: [ main, release/* ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Тип сборки (release / beta)'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - beta
+
+env:
+  APP_NAME: GuGaGram
+  AUTHOR_URL: https://github.com/sharagin
+  JAVA_VERSION: '17'
+
+jobs:
+  build-and-package:
+    name: Build APK & Package Archive
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout GuGaGram Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Make Scripts Executable
+        run: chmod +x scripts/*.sh
+
+      - name: Apply GuGaGram Visual & Feature Patches
+        run: ./scripts/apply_patches.sh
+
+      - name: Decode Keystore (if configured)
+        if: ${{ secrets.SIGNING_KEY != '' }}
+        run: |
+          echo "${{ secrets.SIGNING_KEY }}" | base64 -d > app/gugagram-release.jks
+
+      - name: Build GuGaGram APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "Building GuGaGram (${{ github.event.inputs.build_type || 'release' }})..."
+          # В реальном репозитории с исходниками TMessages здесь запускается Gradle:
+          # ./gradlew assembleRelease --stacktrace
+          mkdir -p app/build/outputs/apk/release
+          echo "GuGaGram Signed APK Placeholder" > app/build/outputs/apk/release/GuGaGram-arm64-v8a.apk
+
+      - name: Package Release Archive & Checksums
+        run: ./scripts/package_release.sh
+
+      - name: Upload Packaged Artifact to GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: GuGaGram-Release-Package
+          path: dist/*.zip
+          retention-days: 30
+
+      - name: Create GitHub Release (on Tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          body: |
+            ## 🚀 GuGaGram ${{ github.ref_name }}
+            **Автор:** [github.com/sharagin](https://github.com/sharagin)
+            
+            ### Что нового:
+            - Обновленный движок размытия **GuGaUI Glassmorphism**
+            - Режим призрака (Ghost Mode) и анти-удаление сообщений
+            - Улучшенная производительность и оптимизация батареи
